@@ -1,3 +1,4 @@
+export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 
 // GET /api/cron/sync — appelé toutes les 6 heures par le cron Vercel

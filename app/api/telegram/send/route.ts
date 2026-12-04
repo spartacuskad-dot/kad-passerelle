@@ -1,3 +1,4 @@
+export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { botToken, normalizeChatId, telegramSendMessage } from "@/lib/telegram";
 import { hasDb, initDb, sql } from "@/lib/db";

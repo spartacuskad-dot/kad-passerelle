@@ -1,3 +1,4 @@
+export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { hasDb, initDb, sql } from "@/lib/db";
 import { maskToken } from "@/lib/telegram";

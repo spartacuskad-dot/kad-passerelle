@@ -22,11 +22,18 @@ const connectionString =
 
 export const hasDb = Boolean(connectionString);
 
-// Client unique, créé une seule fois (réutilisé entre les appels
-// dans la même fonction serverless).
-const client = connectionString ? createClient({ connectionString }) : null;
+// Client créé paresseusement, à la première requête seulement :
+// rien n'est créé à l'import du module, donc le build Vercel
+// (qui importe les routes pour les analyser) ne touche jamais
+// à la base et ne peut pas rester bloqué dessus.
+let _client: any = null;
+function getClient(): any {
+  if (!_client) _client = createClient({ connectionString });
+  return _client;
+}
 
-export const sql: any = client ? client.sql.bind(client) : null;
+export const sql: any = async (strings: TemplateStringsArray, ...values: any[]) =>
+  getClient().sql(strings, ...values);
 
 const TABLES: string[] = [
   `CREATE TABLE IF NOT EXISTS passerelle_settings (
@@ -66,10 +73,10 @@ const TABLES: string[] = [
 ];
 
 export async function initDb(): Promise<void> {
-  if (!hasDb || !client) return;
+  if (!hasDb) return;
   // Une requête par table : une seule requête multi-instructions
   // n'est pas acceptée par le pilote.
   for (const stmt of TABLES) {
-    await client.query(stmt);
+    await getClient().query(stmt);
   }
 }

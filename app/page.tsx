@@ -1017,15 +1017,18 @@ export default function Home() {
 
   return (
     <div>
-      {/* En-tête compact (Build 3) : une seule ligne, 52 px, juste le nom
+      {/* En-tête compact (Build 4) : une seule ligne, 52 px, juste le nom
           + 2 petits boutons (thème, langue) + Actualiser Telegram.
+          Le logo et le nom sont cliquables : retour au Tableau de bord.
           L'IP et le DNS sont dans Réglages, la date et l'heure sont dans
           la barre d'état juste en dessous. */}
       <header className="top">
-        <div className="logo" aria-hidden>
-          <svg width="26" height="26" viewBox="0 0 64 64"><rect x="8" y="22" width="18" height="13" rx="2" fill="none" stroke="#a78bfa" strokeWidth="2.5" /><rect x="38" y="18" width="12" height="22" rx="2" fill="none" stroke="#7dd3d8" strokeWidth="2.5" /><path d="M26 28h6a6 6 0 0 1 6 6v2" fill="none" stroke="#a78bfa" strokeWidth="2.5" /></svg>
+        <div className="brand" role="button" tabIndex={0} title="Accueil — Tableau de bord" aria-label="Accueil — Tableau de bord" onClick={() => { setSpace("dashboard"); window.scrollTo({ top: 0, behavior: "smooth" }); }} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSpace("dashboard"); window.scrollTo({ top: 0, behavior: "smooth" }); } }}>
+          <div className="logo" aria-hidden>
+            <svg width="26" height="26" viewBox="0 0 64 64"><rect x="8" y="22" width="18" height="13" rx="2" fill="none" stroke="#a78bfa" strokeWidth="2.5" /><rect x="38" y="18" width="12" height="22" rx="2" fill="none" stroke="#7dd3d8" strokeWidth="2.5" /><path d="M26 28h6a6 6 0 0 1 6 6v2" fill="none" stroke="#a78bfa" strokeWidth="2.5" /></svg>
+          </div>
+          <h1>{tr("appName")}</h1>
         </div>
-        <h1>{tr("appName")}</h1>
         <div className="toolbar">
           <span className="clock">{new Date(now).toLocaleDateString(lang === "ar" ? "ar" : "fr-FR", { weekday: "short", day: "2-digit", month: "short" })} • {new Date(now).toLocaleTimeString("fr-FR")}</span>
           <span className={`clock ${online === false ? "dotOff" : "dotOn"}`}>● {online === null ? tr("statusChecking") : online ? tr("statusOnline") : tr("statusOffline")}</span>
@@ -1034,7 +1037,7 @@ export default function Home() {
           <button className="iconBtn" onClick={() => setThemeMode(m => m === "dark" ? "light" : m === "light" ? "auto" : "dark")} aria-label="Thème">{themeMode === "dark" ? "☀️" : themeMode === "light" ? "🌙" : "🔄"}</button>
           <button className="iconBtn" onClick={() => { const i = LANGS.findIndex(x => x.code === lang); setLang(LANGS[(i + 1) % LANGS.length].code); }} aria-label="Langue">🌐</button>
           <button className="toolBtn" onClick={() => setSpace("dashboard")}>🧭 {tr("dashboard")}</button>
-          <button className="topRefresh" onClick={refreshTelegram} disabled={syncing}>{syncing ? tr("refreshing") : `🔄 ${tr("refreshTelegram")}`}</button>
+          <button className="topRefresh" onClick={refreshTelegram} disabled={syncing}><span aria-hidden>🔄</span> <span className="refreshLabel">{syncing ? tr("refreshing") : tr("refreshTelegram")}</span></button>
           <button className="toolBtn" onClick={() => setSpace("all")}>🏠 {tr("all")}</button>
           <button className="toolBtn" onClick={refreshPage} disabled={syncing}>🔄 {tr("refreshPage")}</button>
         </div>

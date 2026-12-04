@@ -15,12 +15,14 @@
 // (DATABASE_URL_POOLED) est utilisée en priorité quand elle existe.
 import { createClient } from "@vercel/postgres";
 
-// On utilise POSTGRES_URL (connexion directe postgres://) : les
-// variables DATABASE_URL / DATABASE_URL_POOLED fournies par Prisma
-// sont des URL prisma+postgres:// (Prisma Accelerate), illisibles
-// par le pilote postgres classique — avec elles, la connexion
-// reste bloquée sans jamais répondre.
-const connectionString = process.env.POSTGRES_URL || "";
+// Chaînes Prisma Postgres (vérifié par /api/db-diag) : toutes en
+// postgres://, hôte db.prisma.io:5432, et DATABASE_URL_POOLED en
+// pooled.db.prisma.io:5432. On préfère la chaîne poolée, faite
+// pour les fonctions serverless.
+const connectionString =
+  process.env.DATABASE_URL_POOLED ||
+  process.env.POSTGRES_URL ||
+  "";
 
 export const hasDb = Boolean(connectionString);
 
@@ -28,14 +30,30 @@ export const hasDb = Boolean(connectionString);
 // rien n'est créé à l'import du module, donc le build Vercel
 // (qui importe les routes pour les analyser) ne touche jamais
 // à la base et ne peut pas rester bloqué dessus.
+// createClient() ne se connecte PAS tout seul : sans un
+// await client.connect(), les requêtes restent en attente
+// indéfiniment — c'était la cause du blocage de la base.
+// La connexion est donc faite ici, une seule fois, à la
+// première requête.
 let _client: any = null;
-function getClient(): any {
-  if (!_client) _client = createClient({ connectionString });
+let _connecting: Promise<any> | null = null;
+async function getClient(): Promise<any> {
+  if (!_client) {
+    _client = createClient({ connectionString });
+    _connecting = _client.connect().catch((e: any) => {
+      _client = null;
+      _connecting = null;
+      throw e;
+    });
+  }
+  await _connecting;
   return _client;
 }
 
-export const sql: any = async (strings: TemplateStringsArray, ...values: any[]) =>
-  getClient().sql(strings, ...values);
+export const sql: any = async (strings: TemplateStringsArray, ...values: any[]) => {
+  const c = await getClient();
+  return c.sql(strings, ...values);
+};
 
 const TABLES: string[] = [
   `CREATE TABLE IF NOT EXISTS passerelle_settings (
@@ -92,7 +110,8 @@ export async function initDb(): Promise<void> {
   if (!hasDb) return;
   // Une requête par table : une seule requête multi-instructions
   // n'est pas acceptée par le pilote.
+  const c = await getClient();
   for (const stmt of TABLES) {
-    await withTimeout(getClient().query(stmt));
+    await withTimeout(c.query(stmt));
   }
 }

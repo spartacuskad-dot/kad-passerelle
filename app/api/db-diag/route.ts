@@ -24,6 +24,7 @@ async function tryOne(name: string) {
   if (!v) return { name, skipped: true };
   try {
     const client = createClient({ connectionString: v });
+    await client.connect();
     const p = client.sql`SELECT 1 AS one`;
     const res: any = await Promise.race([
       p,

@@ -111,7 +111,9 @@ export default function Home() {
         if (d.chatId) setChatId(d.chatId);
       }
     } catch { /* premier lancement */ }
-    fetch("/api/settings").then(r => r.json()).then(s => {
+    const settingsAbort = new AbortController();
+    setTimeout(() => settingsAbort.abort(), 8000);
+    fetch("/api/settings", { signal: settingsAbort.signal }).then(r => r.json()).then(s => {
       if (s.ok) {
         setTgConfigured(Boolean(s.tokenConfigured));
         if (s.channelName) setChannelName(s.channelName);

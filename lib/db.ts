@@ -15,10 +15,12 @@
 // (DATABASE_URL_POOLED) est utilisée en priorité quand elle existe.
 import { createClient } from "@vercel/postgres";
 
-const connectionString =
-  process.env.DATABASE_URL_POOLED ||
-  process.env.POSTGRES_URL ||
-  "";
+// On utilise POSTGRES_URL (connexion directe postgres://) : les
+// variables DATABASE_URL / DATABASE_URL_POOLED fournies par Prisma
+// sont des URL prisma+postgres:// (Prisma Accelerate), illisibles
+// par le pilote postgres classique — avec elles, la connexion
+// reste bloquée sans jamais répondre.
+const connectionString = process.env.POSTGRES_URL || "";
 
 export const hasDb = Boolean(connectionString);
 

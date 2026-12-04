@@ -9,16 +9,31 @@ export async function GET() {
   if (!hasDb) {
     return NextResponse.json({ ok: true, noDb: true, configured: Boolean(process.env.TELEGRAM_BOT_TOKEN), channelName: process.env.TELEGRAM_CHANNEL_NAME || "MesconfigsKad", chatId: process.env.TELEGRAM_CHAT_ID || "-1005771383158", tokenConfigured: Boolean(process.env.TELEGRAM_BOT_TOKEN), tokenMasked: maskToken(process.env.TELEGRAM_BOT_TOKEN || "") });
   }
-  await initDb();
-  const q = await sql`SELECT channel_name, chat_id FROM passerelle_settings WHERE id = 1`;
-  const rows = q.rows;
-  return NextResponse.json({
-    ok: true, configured: Boolean(process.env.TELEGRAM_BOT_TOKEN),
-    channelName: rows[0]?.channel_name || process.env.TELEGRAM_CHANNEL_NAME || "MesconfigsKad",
-    chatId: rows[0]?.chat_id || process.env.TELEGRAM_CHAT_ID || "-1005771383158",
-    tokenConfigured: Boolean(process.env.TELEGRAM_BOT_TOKEN),
-    tokenMasked: maskToken(process.env.TELEGRAM_BOT_TOKEN || ""),
-  });
+  // Si la base est en panne, on ne doit pas afficher
+  // "Token non configuré" à tort : le token vient des variables
+  // d'environnement, pas de la base. On renvoie donc les valeurs
+  // d'environnement en repli.
+  try {
+    await initDb();
+    const q = await sql`SELECT channel_name, chat_id FROM passerelle_settings WHERE id = 1`;
+    const rows = q.rows;
+    return NextResponse.json({
+      ok: true, configured: Boolean(process.env.TELEGRAM_BOT_TOKEN),
+      channelName: rows[0]?.channel_name || process.env.TELEGRAM_CHANNEL_NAME || "MesconfigsKad",
+      chatId: rows[0]?.chat_id || process.env.TELEGRAM_CHAT_ID || "-1005771383158",
+      tokenConfigured: Boolean(process.env.TELEGRAM_BOT_TOKEN),
+      tokenMasked: maskToken(process.env.TELEGRAM_BOT_TOKEN || ""),
+    });
+  } catch (e) {
+    return NextResponse.json({
+      ok: true, configured: Boolean(process.env.TELEGRAM_BOT_TOKEN),
+      channelName: process.env.TELEGRAM_CHANNEL_NAME || "MesconfigsKad",
+      chatId: process.env.TELEGRAM_CHAT_ID || "-1005771383158",
+      tokenConfigured: Boolean(process.env.TELEGRAM_BOT_TOKEN),
+      tokenMasked: maskToken(process.env.TELEGRAM_BOT_TOKEN || ""),
+      dbError: String((e as Error)?.message || e),
+    });
+  }
 }
 
 export async function POST(req: NextRequest) {

@@ -6,5 +6,5 @@
 // La version s'affiche en bas de page et sur /api/version (avec le commit Git du déploiement).
 export const APP_NAME = "Kad Passerelle";
 export const APP_VERSION = "1.0.0";
-export const APP_BUILD = "2";
+export const APP_BUILD = "3";
 export const APP_VERSION_LABEL = `Version ${APP_VERSION} — Build ${APP_BUILD}`;

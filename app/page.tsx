@@ -82,6 +82,15 @@ export default function Home() {
   const [newNoteTitle, setNewNoteTitle] = useState("");
   const [siteTitle, setSiteTitle] = useState("");
   const [siteUrl, setSiteUrl] = useState("");
+  // Refonte mobile Build 3 : barre latérale repliable sur téléphone,
+  // cartes repliées par défaut, autodiagnostic, dernières erreurs.
+  const [sideOpen, setSideOpen] = useState(false);
+  const [openCard, setOpenCard] = useState<string | null>(null);
+  const [diagOpen, setDiagOpen] = useState(false);
+  const [diagText, setDiagText] = useState("");
+  const [diagBusy, setDiagBusy] = useState(false);
+  const [lastErrors, setLastErrors] = useState<{ at: number; msg: string }[]>([]);
+  const logError = (msg: string) => setLastErrors(p => [{ at: Date.now(), msg }, ...p].slice(0, 5));
   const fileRef = useRef<HTMLInputElement>(null);
   const importRef = useRef<HTMLInputElement>(null);
   const backupRef = useRef<HTMLInputElement>(null);
@@ -166,7 +175,7 @@ export default function Home() {
           }).catch(() => undefined);
         }
       }
-    }).catch(() => undefined);
+    }).catch(() => { logError("Réglages : /api/settings sans réponse."); });
     fetch("/api/pin").then(r => r.json()).then(p => {
       if (p.ok) { setPinHas(Boolean(p.hasPin)); setPinSkip(Boolean(p.skipAsk)); if (p.skipAsk) setUnlockedApp(true); }
     }).catch(() => undefined);
@@ -213,6 +222,7 @@ export default function Home() {
       if (d.ok) { if (!fromRetry) notify(tr("sent")); return true; }
       throw new Error(d.error || "Échec");
     } catch {
+      logError("Envoi Telegram : échec, mis en brouillon hors-ligne.");
       // Échec réel seulement : on met en file d'attente (brouillon hors-ligne).
       try {
         const q: any[] = JSON.parse(localStorage.getItem(DRAFTS_KEY) || "[]");
@@ -287,7 +297,7 @@ export default function Home() {
           notify(`${fresh.length} nouveau(x) message(s) récupéré(s) ✓`);
         } else notify("Aucun nouveau message.");
       } else notify(d.error || "Telegram non configuré.");
-    } catch { notify("Actualisation impossible pour le moment."); }
+    } catch { logError("Actualiser Telegram : sans réponse du serveur."); notify("Actualisation impossible pour le moment."); }
     setSyncing(false);
   }
 
@@ -406,6 +416,128 @@ export default function Home() {
     window.location.reload();
   }
 
+  // --- Taille des données locales (sans jamais lire le contenu privé) ---
+  function localDataSize() {
+    let bytes = 0;
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i) || "";
+        if (k.startsWith("kad-passerelle")) bytes += (localStorage.getItem(k) || "").length;
+      }
+    } catch { /* stockage illisible */ }
+    return bytes < 1024 ? `${bytes} o` : `${(bytes / 1024).toFixed(1)} Ko`;
+  }
+
+  // --- Autodiagnostic : rapport détaillé pour une IA, SANS AUCUN SECRET ---
+  // Ni token du bot, ni mot de passe, ni contenu privé des messages,
+  // ni identifiant de canal : seulement des oui/non, des libellés et des compteurs.
+  async function openDiag() {
+    setDiagBusy(true);
+    let tokenConfigured: boolean | null = null;
+    let serverVersion = "";
+    try {
+      const r = await fetch("/api/settings", { cache: "no-store" });
+      const d = await r.json();
+      tokenConfigured = typeof d.tokenConfigured === "boolean" ? d.tokenConfigured : null;
+    } catch { logError("Autodiagnostic : /api/settings sans réponse."); }
+    try {
+      const r = await fetch("/api/version", { cache: "no-store" });
+      const d = await r.json();
+      serverVersion = d.label || "";
+    } catch { /* la version affichée sert de secours */ }
+    let draftsPending = 0;
+    try { draftsPending = (JSON.parse(localStorage.getItem(DRAFTS_KEY) || "[]") as any[]).length; } catch { /* ignore */ }
+    const botAdmin = testMsg.includes("Connexion OK")
+      ? "oui (dernier test de connexion réussi)"
+      : "non testé (appuie sur « Tester la connexion » dans Réglages)";
+    const btnState = (visible: boolean, enabled: boolean) => `${visible ? "visible" : "masqué"}, ${enabled ? "activé" : "désactivé"}`;
+    const lines: string[] = [];
+    lines.push("# Autodiagnostic — Kad Passerelle");
+    lines.push("");
+    lines.push(`- Version de l'application : ${APP_VERSION_LABEL}`);
+    lines.push(`- Version du serveur : ${serverVersion || "non lue (même version que l'application)"}`);
+    lines.push(`- Date et heure du rapport : ${new Date().toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })}`);
+    lines.push(`- Langue de l'application : ${lang} — Thème : ${themeMode} — Cet appareil : ${device === "pc" ? "PC" : "Téléphone"}`);
+    lines.push("");
+    lines.push("## Réseau");
+    lines.push(`- En ligne : ${online === null ? "vérification en cours" : online ? "oui" : "non"}`);
+    lines.push(`- IP publique : ${publicIp || "non disponible"}`);
+    lines.push(`- DNS du serveur : ${serverDns ? serverDns.join(", ") : "non disponible"}`);
+    lines.push("");
+    lines.push("## Pages et rubriques");
+    const navTabs: { key: string; label: string }[] = [
+      { key: "dashboard", label: "🧭 Tableau de bord" },
+      { key: "all", label: "🏠 Tout" },
+      { key: "messages", label: "💬 Messages" },
+      { key: "files", label: "📁 Fichiers" },
+      { key: "photos", label: "🖼️ Photos" },
+      { key: "notes", label: "📝 Notes" },
+      { key: "links", label: "🔗 Liens" },
+      { key: "clipboard", label: "📋 Presse-papiers" },
+      { key: "favorites", label: "❤️ Favoris" },
+      { key: "favoriteSites", label: "⭐ Sites favoris" },
+      { key: "privateNotes", label: "🔒 Notes privées" },
+      { key: "documents", label: "📄 Documents" },
+      { key: "configs", label: "⚙️ Configs" },
+      { key: "apk", label: "📱 APK" },
+      { key: "favFiles", label: "💾 Fichiers favoris" },
+      { key: "archives", label: "🗄️ Archives" },
+      { key: "trash", label: "🗑️ Corbeille" },
+      { key: "stats", label: "📊 Statistiques" },
+      { key: "history", label: "🕘 Historique" },
+      { key: "settings", label: "⚙️ Réglages" },
+    ];
+    for (const nb of navTabs) lines.push(`- ${nb.label} : visible, ${space === nb.key ? "rubrique active" : "rubrique inactive"} — ${countFor(nb.key)} élément(s)`);
+    lines.push(`- Espaces personnalisés : ${customSpaces.length}${customSpaces.length ? " (" + customSpaces.map(s => s.name).join(", ") + ")" : ""}`);
+    lines.push("");
+    lines.push("## Boutons et contrôles");
+    lines.push(`- Navigation basse : Tableau de bord / Tout / Messages / Fichiers / Réglages — toutes visibles, activées`);
+    lines.push(`- En-tête : thème (${themeMode}), langue (${lang}), « Actualiser Telegram » : ${btnState(true, !syncing)}`);
+    lines.push(`- Barre latérale : ${btnState(true, true)} — ${sideOpen ? "ouverte" : "repliée"} sur téléphone`);
+    lines.push(`- Recherche globale : ${btnState(true, true)} — texte : ${globalSearch ? "« " + globalSearch + " »" : "vide"}`);
+    lines.push(`- Espace actif « ${spaceLabel(space)} » — onglets « Nouveau » : ${(newTabs[space] || []).length} ouvert(s), « ＋ » : ${btnState(true, true)}`);
+    lines.push(`- Rédaction (« Nouveau ») : « Vérifier », « Tester la connexion », « Copier », « Effacer », « Fichiers », « Envoyer » — ${btnState(true, true)}`);
+    lines.push(`- Par carte d'élément (repliée par défaut) : « Copier », « QR », « Envoyer » visibles ; « Dupliquer », « Favori », « Épingler », « E-mail », « Télécharger », « Rappel », « Supprimer » visibles après « ⋯ Plus »`);
+    lines.push(`- Recherche dans l'espace : ${btnState(true, true)} — texte : ${search ? "« " + search + " »" : "vide"} — tri : ${sort}`);
+    lines.push(`- Export de l'espace : .txt / .json — ${btnState(true, spaceItems.length > 0)} (${spaceItems.length} élément(s))`);
+    lines.push(`- Réglages — 4 onglets (Général, Telegram, Code, Sauvegarde) : onglet actif : ${settingsTab}`);
+    lines.push(`- Réglages — « Tester la connexion » : ${btnState(true, true)} — dernier résultat : ${testMsg ? (testMsg.includes("Connexion OK") ? "réussi" : "échec — voir Réglages") : "aucun test fait"}`);
+    lines.push(`- Réglages — Code d'accès : ${pinHas ? "défini (4 à 8 chiffres, valeur jamais affichée)" : "non défini"} — ${pinHas && !unlockedApp ? "application verrouillée en attente du code" : "application déverrouillée"}`);
+    lines.push(`- Réglages — « Sauvegarder mes réglages » / « Restaurer mes réglages » : ${btnState(true, true)}`);
+    lines.push(`- Réglages — « Purger le cache » : ${btnState(true, true)}`);
+    lines.push(`- Réglages — « 🔍 Autodiagnostic » : visible, activé (ce rapport)`);
+    lines.push("");
+    lines.push("## Compteurs");
+    const byType = (t: string) => items.filter(i => i.type === t && !i.archived).length;
+    lines.push(`- Éléments : ${items.filter(i => !i.archived).length} (messages : ${byType("message")}, fichiers : ${byType("file")}, photos : ${byType("photo")}, notes : ${byType("note")}, liens : ${byType("link")}, presse-papiers : ${byType("clipboard")})`);
+    lines.push(`- Favoris : ${items.filter(i => i.favorite && !i.archived).length} — Épinglés : ${items.filter(i => i.pinned && !i.archived).length} — Archivés : ${items.filter(i => i.archived).length}`);
+    lines.push(`- Sites favoris : ${sites.length} — Notes privées : ${notes.filter(n => !n.parentId).length} — Historique des supprimés : ${deleted.length} entrée(s)`);
+    lines.push(`- Brouillons hors-ligne en attente d'envoi : ${draftsPending}`);
+    lines.push(`- Mode serveur (base de données) : ${serverMode ? "oui" : "non (données locales seulement)"}`);
+    lines.push("");
+    lines.push("## Réglages Telegram");
+    lines.push(`- Canal configuré : ${channelName ? `oui (nom : ${channelName})` : "non"}`);
+    lines.push(`- Token du bot configuré côté serveur : ${tokenConfigured === null ? "inconnu (le serveur n'a pas répondu)" : tokenConfigured ? "oui" : "non"}`);
+    lines.push(`- Bot administrateur du canal : ${botAdmin}`);
+    lines.push(`- Dernier test de connexion : ${testMsg ? (testMsg.includes("Connexion OK") ? "réussi" : "échec — voir Réglages") : "aucun test fait"}`);
+    lines.push("");
+    lines.push("## Dernières erreurs");
+    if (lastErrors.length === 0) lines.push("- Aucune erreur enregistrée depuis l'ouverture de l'application.");
+    else for (const e of lastErrors) lines.push(`- ${fmtDate(e.at)} — ${e.msg}`);
+    lines.push("");
+    lines.push("## Données locales");
+    lines.push(`- Taille des données Kad Passerelle dans ce navigateur : ${localDataSize()}`);
+    lines.push(`- Éléments dans la mémoire du navigateur : ${items.length} — notes : ${notes.length} — sites favoris : ${sites.length}`);
+    lines.push("");
+    lines.push("## Secrets");
+    lines.push("- Ce rapport ne contient aucun secret : ni token du bot, ni mot de passe, ni contenu privé des messages, ni identifiant de canal.");
+    lines.push("");
+    lines.push("Dis-moi ce qui ne va pas dans cette application et comment le corriger, étape par étape, en français simple.");
+    setDiagText(lines.join("\n"));
+    setDiagBusy(false);
+    setDiagOpen(true);
+  }
+
   function verifyPin() {
     fetch("/api/pin", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "verify", pin: pinInput }) })
       .then(r => r.json()).then(d => {
@@ -447,19 +579,27 @@ export default function Home() {
     { name: tr("pages"), keys: ["stats", "history", "settings"] },
   ];
 
-  const renderItemCard = (it: Item) => (
+  // Carte repliée par défaut (Build 3) : on voit l'essentiel, on touche
+  // « ⋯ Plus » pour déplier toutes les actions. Aucune action supprimée.
+  const renderItemCard = (it: Item) => {
+    const open = openCard === it.id;
+    return (
     <div key={it.id} className="card">
       <div className="meta">{TYPE_ICON[it.type] || "📄"} {it.type} • {it.origin === "pc" ? `💻 ${tr("fromPc")}` : it.origin === "phone" ? `📱 ${tr("fromPhone")}` : "📥 Telegram"} • {fmtDate(it.createdAt)} {it.pinned ? "📌" : ""} {it.favorite ? "❤️" : ""} {it.reminderAt ? `⏰ ${fmtDate(it.reminderAt)}` : ""}</div>
       {it.type === "photo" && it.fileData ? <img className="thumb" src={it.fileData} alt={it.fileName || "photo"} onClick={() => setFullImg(it.fileData)} /> : null}
-      {it.type === "link" ? <div className="text"><a href={it.text} target="_blank" rel="noreferrer">{it.text}</a></div> : <div className="text">{it.text || it.fileName}</div>}
+      {it.type === "link" ? <div className={`text${open ? "" : " clamp"}`}><a href={it.text} target="_blank" rel="noreferrer">{it.text}</a></div> : <div className={`text${open ? "" : " clamp"}`}>{it.text || it.fileName}</div>}
       {it.fileName && it.type !== "photo" ? <div className="meta">📎 {it.fileName} {it.fileSize ? `(${fmtSize(it.fileSize)})` : ""}</div> : null}
       <div className="actions">
         <button onClick={() => { navigator.clipboard?.writeText(it.text || it.fileName || ""); notify(tr("copied")); }}>📋 {tr("copy")}</button>
         <button onClick={() => showQr(it.text || it.fileName || it.title, it.title)}>🔳 {tr("qrCode")}</button>
+        <button onClick={() => sendToTelegram(`Kad Passerelle\n${it.text || it.fileName || ""}`, it.title)}>📤 {tr("sendTelegram")}</button>
+        <button onClick={() => setOpenCard(open ? null : it.id)}>{open ? "▴ Moins" : "⋯ Plus"}</button>
+      </div>
+      {open ? (
+      <div className="actions">
         <button onClick={() => { const c = { ...it, id: uid(), createdAt: Date.now(), title: `${it.title} (copie)` }; setItems(p => [c, ...p]); syncItemToServer(c); notify(tr("duplicated")); }}>📋 {tr("duplicate")}</button>
         <button onClick={() => { const u = { ...it, favorite: !it.favorite }; setItems(p => p.map(x => x.id === it.id ? u : x)); syncItemToServer(u); }}>{it.favorite ? "❤️" : "🤍"}</button>
         <button onClick={() => { const u = { ...it, pinned: !it.pinned }; setItems(p => p.map(x => x.id === it.id ? u : x)); syncItemToServer(u); }}>{it.pinned ? `📌 ${tr("unpin")}` : `📌 ${tr("pin")}`}</button>
-        <button onClick={() => sendToTelegram(`Kad Passerelle\n${it.text || it.fileName || ""}`, it.title)}>📤 {tr("sendTelegram")}</button>
         <button onClick={() => { window.location.href = `mailto:?subject=${encodeURIComponent(it.title || it.type)}&body=${encodeURIComponent(it.text || it.fileName || "")}`; }}>✉️ {tr("sendEmail")}</button>
         {it.fileData ? <button onClick={() => { const a = document.createElement("a"); a.href = it.fileData; a.download = it.fileName || "fichier"; a.click(); }}>⬇️ {tr("download")}</button> : null}
         <button onClick={() => { setReminderFor(it.id); setReminderAt(""); }}>⏰ {tr("setReminder")}</button>
@@ -467,6 +607,7 @@ export default function Home() {
           ? <><button onClick={() => restoreItem(it)}>↩️ {tr("restore")}</button><button className="danger" onClick={() => askDelete(`${tr("confirmDelete")} « ${it.title || it.type} »`, () => { setItems(p => p.filter(x => x.id !== it.id)); setDeleted(p => [{ id: Date.now(), label: it.title || it.type, type: it.type, deletedAt: Date.now() }, ...p]); deleteItemFromServer(it.id); })}>{tr("deleteForever")}</button></>
           : <button className="danger" onClick={() => askDelete(`${tr("confirmDelete")} « ${it.title || it.type} »`, () => deleteItem(it))}>🗑️ {tr("delete")}</button>}
       </div>
+      ) : null}
       {reminderFor === it.id ? (
         <div style={{ marginTop: 8, display: "flex", gap: 6 }}>
           <input type="datetime-local" value={reminderAt} onChange={e => setReminderAt(e.target.value)} />
@@ -481,7 +622,8 @@ export default function Home() {
         </div>
       ) : null}
     </div>
-  );
+    );
+  };
 
   const renderComposer = (key: string, tabId: string) => {
     const kind = typeForSpace(key);
@@ -574,6 +716,7 @@ export default function Home() {
               </div>
             ))}
             {key === "trash" && items.some(i => i.archived) ? <button className="danger" onClick={() => askDelete(tr("emptyTrash") + " ?", () => { setItems(p => p.filter(i => !i.archived)); notify("Corbeille vidée ✓"); })}>{tr("emptyTrash")}</button> : null}
+            <p className="note">{tr("newMessagesOnly")}</p>
           </div>
         ) : (
           renderComposer(key, active)
@@ -779,6 +922,7 @@ export default function Home() {
             <option value="pc">💻 {tr("fromPc")}</option>
             <option value="phone">📱 {tr("fromPhone")}</option>
           </select>
+          <p className="note">IP publique : {publicIp ?? tr("notAvailable")} — {tr("serverDns")} : {serverDns ? serverDns.join(", ") : tr("notAvailable")}</p>
         </div>
       ) : null}
       {settingsTab === "telegram" ? (
@@ -849,6 +993,11 @@ export default function Home() {
         </div>
       ) : null}
       <div style={{ marginTop: 32 }}>
+        <h3>🔍 Autodiagnostic</h3>
+        <p className="note">Un rapport détaillé sur l'application (pages, boutons, compteurs, réseau, réglages), à copier ou télécharger pour le coller à une IA en cas de problème. Aucun secret dedans : ni token, ni mot de passe, ni contenu privé.</p>
+        <button className="primary" disabled={diagBusy} onClick={openDiag}>{diagBusy ? "Rapport en cours…" : "🔍 Autodiagnostic"}</button>
+      </div>
+      <div style={{ marginTop: 32 }}>
         <h3>🧹 {tr("purgeCache")}</h3>
         <p style={{ fontSize: 13, color: "var(--muted)" }}>{tr("purgeCacheText")}</p>
         <button onClick={() => askDelete(tr("confirmPurge"), () => purgeCache())}>🧹 {tr("purgeCache")}</button>
@@ -868,35 +1017,43 @@ export default function Home() {
 
   return (
     <div>
+      {/* En-tête compact (Build 3) : une seule ligne, 52 px, juste le nom
+          + 2 petits boutons (thème, langue) + Actualiser Telegram.
+          L'IP et le DNS sont dans Réglages, la date et l'heure sont dans
+          la barre d'état juste en dessous. */}
       <header className="top">
         <div className="logo" aria-hidden>
-          <svg width="34" height="34" viewBox="0 0 64 64"><rect x="8" y="22" width="18" height="13" rx="2" fill="none" stroke="#a78bfa" strokeWidth="2.5" /><rect x="38" y="18" width="12" height="22" rx="2" fill="none" stroke="#7dd3d8" strokeWidth="2.5" /><path d="M26 28h6a6 6 0 0 1 6 6v2" fill="none" stroke="#a78bfa" strokeWidth="2.5" /></svg>
+          <svg width="26" height="26" viewBox="0 0 64 64"><rect x="8" y="22" width="18" height="13" rx="2" fill="none" stroke="#a78bfa" strokeWidth="2.5" /><rect x="38" y="18" width="12" height="22" rx="2" fill="none" stroke="#7dd3d8" strokeWidth="2.5" /><path d="M26 28h6a6 6 0 0 1 6 6v2" fill="none" stroke="#a78bfa" strokeWidth="2.5" /></svg>
         </div>
-        <div>
-          <h1>{tr("appName")}</h1>
-          <p>{tr("subtitle")}</p>
-        </div>
+        <h1>{tr("appName")}</h1>
         <div className="toolbar">
           <span className="clock">{new Date(now).toLocaleDateString(lang === "ar" ? "ar" : "fr-FR", { weekday: "short", day: "2-digit", month: "short" })} • {new Date(now).toLocaleTimeString("fr-FR")}</span>
           <span className={`clock ${online === false ? "dotOff" : "dotOn"}`}>● {online === null ? tr("statusChecking") : online ? tr("statusOnline") : tr("statusOffline")}</span>
           <span className="clock">{tr("publicIp")} : {publicIp ?? tr("notAvailable")}</span>
           <span className="clock">{tr("serverDns")} : {serverDns ? serverDns.join(", ") : tr("notAvailable")}</span>
-          <button onClick={() => setSpace("dashboard")}>🧭 {tr("dashboard")}</button>
-          <button onClick={refreshTelegram} disabled={syncing}>{syncing ? tr("refreshing") : `🔄 ${tr("refreshTelegram")}`}</button>
-          <button onClick={() => setSpace("all")}>🏠 {tr("all")}</button>
-          <button onClick={refreshPage} disabled={syncing}>🔄 {tr("refreshPage")}</button>
+          <button className="iconBtn" onClick={() => setThemeMode(m => m === "dark" ? "light" : m === "light" ? "auto" : "dark")} aria-label="Thème">{themeMode === "dark" ? "☀️" : themeMode === "light" ? "🌙" : "🔄"}</button>
+          <button className="iconBtn" onClick={() => { const i = LANGS.findIndex(x => x.code === lang); setLang(LANGS[(i + 1) % LANGS.length].code); }} aria-label="Langue">🌐</button>
+          <button className="toolBtn" onClick={() => setSpace("dashboard")}>🧭 {tr("dashboard")}</button>
+          <button className="topRefresh" onClick={refreshTelegram} disabled={syncing}>{syncing ? tr("refreshing") : `🔄 ${tr("refreshTelegram")}`}</button>
+          <button className="toolBtn" onClick={() => setSpace("all")}>🏠 {tr("all")}</button>
+          <button className="toolBtn" onClick={refreshPage} disabled={syncing}>🔄 {tr("refreshPage")}</button>
         </div>
       </header>
+      <div className="statusBar">
+        <span>{new Date(now).toLocaleDateString(lang === "ar" ? "ar" : "fr-FR", { weekday: "short", day: "2-digit", month: "short" })} • {new Date(now).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}</span>
+        <span className={online === false ? "dotOff" : "dotOn"}>● {online === null ? tr("statusChecking") : online ? tr("statusOnline") : tr("statusOffline")}</span>
+        <span className="right">IP et DNS : voir Réglages</span>
+      </div>
 
       <div className="layout">
-        <aside className="side">
+        <aside className={`side${sideOpen ? " open" : ""}`}>
           {sections.map(sec => (
             <div key={sec.name}>
               <h3 onClick={() => setOpenSection(p => ({ ...p, [sec.name]: !p[sec.name] }))} style={{ cursor: "pointer" }}>
                 <span>{sec.name}</span><span>{openSection[sec.name] ? "▾" : "▸"}</span>
               </h3>
               {openSection[sec.name] ? sec.keys.map(k => (
-                <button key={k} className={`sideRow ${space === k ? "active" : ""}`} onClick={() => { setSpace(k); setSearch(""); }}>
+                <button key={k} className={`sideRow ${space === k ? "active" : ""}`} onClick={() => { setSpace(k); setSearch(""); setSideOpen(false); }}>
                   <span className="lbl">{spaceIcon(k)} {spaceLabel(k).toUpperCase()}</span>
                   <span className="cnt">{countFor(k)}</span>
                 </button>
@@ -921,10 +1078,8 @@ export default function Home() {
         </aside>
 
         <main>
+          <button className="sideToggle" onClick={() => setSideOpen(o => !o)}>☰ {tr("spaces")} / {tr("pages")} {sideOpen ? "▴" : "▾"}</button>
           <div className="pageTitle"><h2>{spaceIcon(space)} {spaceLabel(space)}</h2></div>
-          {space === "dashboard" || space === "privateNotes" || space === "favoriteSites" || space === "stats" || space === "history" || space === "settings" ? null : (
-            <p style={{ fontSize: 13, color: "var(--muted)" }}>{tr("newMessagesOnly")}</p>
-          )}
           {renderMain()}
         </main>
       </div>
@@ -980,10 +1135,35 @@ export default function Home() {
         </div>
       ) : null}
 
+      {diagOpen ? (
+        <div className="modal" onClick={() => setDiagOpen(false)}>
+          <div className="modalBox" onClick={e => e.stopPropagation()}>
+            <h3>🔍 Autodiagnostic — Kad Passerelle</h3>
+            <pre className="diag-pre">{diagText}</pre>
+            <div className="actions" style={{ justifyContent: "center" }}>
+              <button className="primary" onClick={() => { navigator.clipboard?.writeText(diagText); notify(tr("copied")); }}>📋 Copier le rapport</button>
+              <button onClick={() => download("kad-passerelle-autodiagnostic.txt", diagText)}>⬇️ Télécharger (.txt)</button>
+              <button onClick={() => setDiagOpen(false)}>✕ {tr("close")}</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {toast ? <div className="toast">{toast}</div> : null}
+      {/* Navigation en bas (Build 3, téléphone seulement) : 5 rubriques
+          principales de Kad, à portée de pouce. Le reste est joignable
+          depuis le Tableau de bord et le bouton « Espaces et pages ». */}
+      <nav className="tabbar" aria-label="Navigation principale">
+        <button className={`tab ${space === "dashboard" ? "active" : ""}`} onClick={() => setSpace("dashboard")}><span className="ico">🧭</span><span>{tr("dashboard")}</span></button>
+        <button className={`tab ${space === "all" ? "active" : ""}`} onClick={() => setSpace("all")}><span className="ico">🏠</span><span>{tr("all")}</span></button>
+        <button className={`tab ${space === "messages" ? "active" : ""}`} onClick={() => setSpace("messages")}><span className="ico">💬</span><span>{tr("messages")}</span></button>
+        <button className={`tab ${space === "files" ? "active" : ""}`} onClick={() => setSpace("files")}><span className="ico">📁</span><span>{tr("files")}</span></button>
+        <button className={`tab ${space === "settings" ? "active" : ""}`} onClick={() => setSpace("settings")}><span className="ico">⚙️</span><span>{tr("settings")}</span></button>
+      </nav>
       <footer>
         Kad Passerelle — PC ↔ Telegram ↔ Smartphone • {tr("sharePage")} : {tr("appName")}
         <div style={{ marginTop: 6, opacity: 0.75 }}>{APP_VERSION_LABEL}</div>
+        <div style={{ marginTop: 8 }}><button onClick={openDiag}>🔍 Autodiagnostic</button></div>
         <div style={{ marginTop: 8 }}><button onClick={() => { if (navigator.share) navigator.share({ title: "Kad Passerelle", text: "Kad Passerelle — PC ↔ Telegram ↔ Smartphone" }).catch(() => undefined); else { navigator.clipboard?.writeText("Kad Passerelle — PC ↔ Telegram ↔ Smartphone"); notify(tr("copied")); } }}>📤 {tr("sharePage")}</button></div>
       </footer>
     </div>

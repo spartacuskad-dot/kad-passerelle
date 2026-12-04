@@ -1,6 +1,6 @@
 export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
-import { hasDb, initDb, sql } from "@/lib/db";
+import { hasDb, initDb, sql, withTimeout } from "@/lib/db";
 import { maskToken } from "@/lib/telegram";
 
 // Réglages Telegram côté serveur (canal + identifiant).
@@ -15,8 +15,8 @@ export async function GET() {
   // d'environnement, pas de la base. On renvoie donc les valeurs
   // d'environnement en repli.
   try {
-    await initDb();
-    const q = await sql`SELECT channel_name, chat_id FROM passerelle_settings WHERE id = 1`;
+    await withTimeout(initDb(), 5000);
+    const q = await withTimeout(sql`SELECT channel_name, chat_id FROM passerelle_settings WHERE id = 1`, 4000);
     const rows = q.rows;
     return NextResponse.json({
       ok: true, configured: Boolean(process.env.TELEGRAM_BOT_TOKEN),

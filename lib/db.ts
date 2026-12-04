@@ -74,11 +74,25 @@ const TABLES: string[] = [
   )`,
 ];
 
+// La base Prisma ne répond parfois jamais (connexion bloquée) :
+// sans délai maximum, la fonction Vercel attend 300 s puis coupe.
+// On limite chaque requête à 5 s : en cas de blocage, l'erreur
+// remonte vite et l'appelant peut utiliser son repli (par exemple
+// les réglages renvoient les variables d'environnement).
+export function withTimeout<T>(p: Promise<T>, ms = 5000): Promise<T> {
+  return Promise.race([
+    p,
+    new Promise<T>((_resolve, reject) =>
+      setTimeout(() => reject(new Error("Base de donnees : delai depasse (5 s)")), ms)
+    ),
+  ]);
+}
+
 export async function initDb(): Promise<void> {
   if (!hasDb) return;
   // Une requête par table : une seule requête multi-instructions
   // n'est pas acceptée par le pilote.
   for (const stmt of TABLES) {
-    await getClient().query(stmt);
+    await withTimeout(getClient().query(stmt));
   }
 }

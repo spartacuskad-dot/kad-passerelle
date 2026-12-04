@@ -16,7 +16,7 @@ export async function GET() {
   // d'environnement en repli.
   try {
     await withTimeout(initDb(), 5000);
-    const q = await withTimeout(sql`SELECT channel_name, chat_id FROM passerelle_settings WHERE id = 1`, 4000);
+    const q: any = await withTimeout(sql`SELECT channel_name, chat_id FROM passerelle_settings WHERE id = 1`, 4000);
     const rows = q.rows;
     return NextResponse.json({
       ok: true, configured: Boolean(process.env.TELEGRAM_BOT_TOKEN),

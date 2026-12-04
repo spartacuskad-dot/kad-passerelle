@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { t, LANGS, type Lang } from "@/lib/i18n";
+import { APP_VERSION_LABEL } from "@/lib/version";
 
 type Item = {
   id: string; type: string; text: string; title: string;
@@ -945,6 +946,7 @@ export default function Home() {
       {toast ? <div className="toast">{toast}</div> : null}
       <footer>
         Kad Passerelle — PC ↔ Telegram ↔ Smartphone • {tr("sharePage")} : {tr("appName")}
+        <div style={{ marginTop: 6, opacity: 0.75 }}>{APP_VERSION_LABEL}</div>
         <div style={{ marginTop: 8 }}><button onClick={() => { if (navigator.share) navigator.share({ title: "Kad Passerelle", text: "Kad Passerelle — PC ↔ Telegram ↔ Smartphone" }).catch(() => undefined); else { navigator.clipboard?.writeText("Kad Passerelle — PC ↔ Telegram ↔ Smartphone"); notify(tr("copied")); } }}>📤 {tr("sharePage")}</button></div>
       </footer>
     </div>

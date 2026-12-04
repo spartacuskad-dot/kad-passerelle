@@ -91,6 +91,40 @@ export default function Home() {
 
   // Horloge locale, mise à jour chaque seconde.
   useEffect(() => { const i = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(i); }, []);
+  // Barre d'état en haut à droite (à côté de la date et de l'heure) :
+  // état Internet (vrai test fetch /api/version, délai 5 s, toutes les 10 s,
+  // combiné à navigator.onLine), IP publique et DNS du serveur lus une fois
+  // au chargement via /api/network (l'IP locale et les DNS de l'utilisateur
+  // ne sont pas lisibles par un navigateur).
+  const [online, setOnline] = useState<boolean | null>(null);
+  const [publicIp, setPublicIp] = useState<string | null>(null);
+  const [serverDns, setServerDns] = useState<string[] | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    async function checkOnline() {
+      if (!navigator.onLine) { if (!cancelled) setOnline(false); return; }
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 5000);
+        const res = await fetch("/api/version", { signal: ctrl.signal, cache: "no-store" });
+        clearTimeout(timer);
+        if (!cancelled) setOnline(res.ok);
+      } catch { if (!cancelled) setOnline(false); }
+    }
+    async function loadNetwork() {
+      try {
+        const res = await fetch("/api/network", { cache: "no-store" });
+        const d = await res.json();
+        if (!cancelled && d.ok) {
+          setPublicIp(typeof d.ip === "string" && d.ip ? d.ip : null);
+          setServerDns(Array.isArray(d.dnsServers) && d.dnsServers.length ? d.dnsServers : null);
+        }
+      } catch { /* IP / DNS affichés « non disponible » */ }
+    }
+    checkOnline(); loadNetwork();
+    const id = setInterval(checkOnline, 10000);
+    return () => { cancelled = true; clearInterval(id); };
+  }, []);
   // Thème.
   useEffect(() => {
     const dark = themeMode === "dark" || (themeMode === "auto" && window.matchMedia("(prefers-color-scheme: dark)").matches);
@@ -844,6 +878,9 @@ export default function Home() {
         </div>
         <div className="toolbar">
           <span className="clock">{new Date(now).toLocaleDateString(lang === "ar" ? "ar" : "fr-FR", { weekday: "short", day: "2-digit", month: "short" })} • {new Date(now).toLocaleTimeString("fr-FR")}</span>
+          <span className={`clock ${online === false ? "dotOff" : "dotOn"}`}>● {online === null ? tr("statusChecking") : online ? tr("statusOnline") : tr("statusOffline")}</span>
+          <span className="clock">{tr("publicIp")} : {publicIp ?? tr("notAvailable")}</span>
+          <span className="clock">{tr("serverDns")} : {serverDns ? serverDns.join(", ") : tr("notAvailable")}</span>
           <button onClick={() => setSpace("dashboard")}>🧭 {tr("dashboard")}</button>
           <button onClick={refreshTelegram} disabled={syncing}>{syncing ? tr("refreshing") : `🔄 ${tr("refreshTelegram")}`}</button>
           <button onClick={() => setSpace("all")}>🏠 {tr("all")}</button>

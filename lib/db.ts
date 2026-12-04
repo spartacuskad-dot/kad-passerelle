@@ -5,20 +5,19 @@
 // navigateur (localStorage), sur un seul appareil. Les rappels
 // automatiques et la lecture du canal côté serveur ont besoin de la base.
 //
-// Correctif connexion Prisma Postgres : la chaîne POSTGRES_URL fournie
-// par Prisma est une connexion DIRECTE. Le client `sql` par défaut de
-// @vercel/postgres refuse les connexions directes
-// ("invalid_connection_string: This connection string is meant to be
-// used with a direct connection... try createClient() instead").
-// On utilise donc createClient() avec cette chaîne directe, comme
-// l'erreur elle-même le suggère. La chaîne poolée
-// (DATABASE_URL_POOLED) est utilisée en priorité quand elle existe.
-import { createClient } from "@vercel/postgres";
-
+// IMPORTANT : @vercel/postgres 0.10 est construit sur le pilote
+// HTTP de Neon (@neondatabase/serverless) : il ne parle PAS le
+// protocole Postgres TCP. Or la base créée dans Vercel est une
+// base Prisma Postgres (db.prisma.io:5432), un vrai serveur
+// Postgres TCP : @vercel/postgres lui renvoie
+// "Unexpected server response: 404". On utilise donc le pilote
+// classique `pg` (Pool TCP), qui parle bien à Prisma Postgres.
 // Chaînes Prisma Postgres (vérifié par /api/db-diag) : toutes en
 // postgres://, hôte db.prisma.io:5432, et DATABASE_URL_POOLED en
-// pooled.db.prisma.io:5432. On préfère la chaîne poolée, faite
+// pooled.db.prisma.io:5432 — on préfère la chaîne poolée, faite
 // pour les fonctions serverless.
+import { Pool } from "pg";
+
 const connectionString =
   process.env.DATABASE_URL_POOLED ||
   process.env.POSTGRES_URL ||
@@ -26,33 +25,33 @@ const connectionString =
 
 export const hasDb = Boolean(connectionString);
 
-// Client créé paresseusement, à la première requête seulement :
-// rien n'est créé à l'import du module, donc le build Vercel
-// (qui importe les routes pour les analyser) ne touche jamais
-// à la base et ne peut pas rester bloqué dessus.
-// createClient() ne se connecte PAS tout seul : sans un
-// await client.connect(), les requêtes restent en attente
-// indéfiniment — c'était la cause du blocage de la base.
-// La connexion est donc faite ici, une seule fois, à la
-// première requête.
-let _client: any = null;
-let _connecting: Promise<any> | null = null;
-async function getClient(): Promise<any> {
-  if (!_client) {
-    _client = createClient({ connectionString });
-    _connecting = _client.connect().catch((e: any) => {
-      _client = null;
-      _connecting = null;
-      throw e;
+// Pool unique, créé une seule fois. Délai de connexion de 5 s :
+// sans lui, une base injoignable bloque la fonction 300 s.
+let _pool: Pool | null = null;
+function getPool(): Pool {
+  if (!_pool) {
+    _pool = new Pool({
+      connectionString,
+      ssl: { rejectUnauthorized: false },
+      max: 2,
+      connectionTimeoutMillis: 5000,
+      idleTimeoutMillis: 10000,
     });
+    _pool.on("error", () => { /* une connexion cassée ne doit pas faire planter la fonction */ });
   }
-  await _connecting;
-  return _client;
+  return _pool;
 }
 
+// Même signature que le `sql` de @vercel/postgres : gabarit
+// `sql\`SELECT ... \${val} ...\`` -> requête paramétrée
+// ($1, $2, ...) qui renvoie { rows }.
 export const sql: any = async (strings: TemplateStringsArray, ...values: any[]) => {
-  const c = await getClient();
-  return c.sql(strings, ...values);
+  let text = "";
+  for (let i = 0; i < strings.length; i++) {
+    text += strings[i];
+    if (i < values.length) text += `$${i + 1}`;
+  }
+  return getPool().query(text, values);
 };
 
 const TABLES: string[] = [
@@ -110,8 +109,8 @@ export async function initDb(): Promise<void> {
   if (!hasDb) return;
   // Une requête par table : une seule requête multi-instructions
   // n'est pas acceptée par le pilote.
-  const c = await getClient();
+  const pool = getPool();
   for (const stmt of TABLES) {
-    await withTimeout(c.query(stmt));
+    await withTimeout(pool.query(stmt));
   }
 }

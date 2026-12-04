@@ -1,6 +1,6 @@
 export const dynamic = "force-dynamic";
 import { NextResponse } from "next/server";
-import { createClient } from "@vercel/postgres";
+import { Pool } from "pg";
 
 // Diagnostic temporaire : dit quelle chaîne de connexion Vercel
 // fonctionne, sans jamais afficher la valeur secrète.
@@ -22,10 +22,10 @@ function describe(name: string) {
 async function tryOne(name: string) {
   const v = process.env[name] || "";
   if (!v) return { name, skipped: true };
+  let pool: Pool | null = null;
   try {
-    const client = createClient({ connectionString: v });
-    await client.connect();
-    const p = client.sql`SELECT 1 AS one`;
+    pool = new Pool({ connectionString: v, ssl: { rejectUnauthorized: false }, max: 1, connectionTimeoutMillis: 5000 });
+    const p = pool.query("SELECT 1 AS one");
     const res: any = await Promise.race([
       p,
       new Promise((_r, reject) => setTimeout(() => reject(new Error("delai 5 s")), 5000)),
@@ -33,6 +33,8 @@ async function tryOne(name: string) {
     return { name, ok: true, one: res?.rows?.[0]?.one };
   } catch (e: any) {
     return { name, ok: false, error: String(e?.message || e).slice(0, 200) };
+  } finally {
+    try { await pool?.end(); } catch { /* ignore */ }
   }
 }
 
